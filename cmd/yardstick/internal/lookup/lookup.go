@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/anchore/grype/grype/distro"
 	"github.com/anchore/yardstick/cmd/yardstick/internal/gatefile"
@@ -26,8 +27,8 @@ const NotInDB = "not-in-db"
 
 // Version is what a lookups file holds, raised whenever Search looks up more: a file of an older
 // version lacks records the computed reasons now read (version 0, before it was written: the
-// distro records of a CPE match).
-const Version = 1
+// distro records of a CPE match; version 1: when each id's records last changed).
+const Version = 2
 
 // File is what one setup's DB says about the rows the other setup alone reported, stored beside
 // that setup's scans as <setup>/lookups.json.
@@ -37,6 +38,10 @@ type File struct {
 	// Statuses are each one-sided row's ids' record status in this DB (active, rejected, ...) or
 	// NotInDB.
 	Statuses map[string]string `json:"statuses"`
+	// Changed is when each provider's record of each of those ids last changed in this DB: its
+	// modified date, else its published date. A provider that dates no records (a distro's, say)
+	// is left out.
+	Changed pairing.RecordChanges `json:"changed,omitempty"`
 	// Queries are the record searches that were made, with the rows each was made for.
 	Queries []Query    `json:"queries"`
 	Records []Affected `json:"records"`
@@ -159,7 +164,7 @@ func Search(ctx context.Context, grype Grype, setup string, rows []Row) (*File, 
 		}
 	}
 	var err error
-	if f.Statuses, err = statuses(ctx, grype, ids); err != nil {
+	if f.Statuses, f.Changed, err = statuses(ctx, grype, ids); err != nil {
 		return nil, err
 	}
 	if f.Records, err = records(ctx, grype, f.Queries); err != nil {
@@ -169,22 +174,24 @@ func Search(ctx context.Context, grype Grype, setup string, rows []Row) (*File, 
 	return f, nil
 }
 
-// statuses is each id's record status in the DB, NotInDB for one it has no record of.
-func statuses(ctx context.Context, grype Grype, ids []string) (map[string]string, error) {
+// statuses is each id's record status in the DB, NotInDB for one it has no record of, and when
+// each provider's record of it last changed.
+func statuses(ctx context.Context, grype Grype, ids []string) (map[string]string, pairing.RecordChanges, error) {
 	out := map[string]string{}
 	for _, id := range ids {
 		out[id] = NotInDB
 	}
+	changed := pairing.RecordChanges{}
 	for start := 0; start < len(ids); start += statusBatch {
 		data, err := grype(ctx, append([]string{"db", "search", "vuln", "-o", "json", "--limit", "0"}, ids[start:min(start+statusBatch, len(ids))]...)...)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		if err := parseStatuses(data, out); err != nil {
-			return nil, err
+		if err := parseStatuses(data, out, changed); err != nil {
+			return nil, nil, err
 		}
 	}
-	return out, nil
+	return out, changed, nil
 }
 
 // records is every record the queries find, once each.
@@ -342,15 +349,25 @@ func Load(path string) (*File, error) {
 // CVE its CNA rejected reads as rejected while some distro record is still active.
 var statusRank = map[string]int{"rejected": 4, "disputed": 3, "analyzing": 2, "active": 1}
 
-func parseStatuses(data []byte, into map[string]string) error {
+func parseStatuses(data []byte, into map[string]string, changed pairing.RecordChanges) error {
 	var records []struct {
-		ID     string `json:"id"`
-		Status string `json:"status"`
+		ID        string     `json:"id"`
+		Provider  string     `json:"provider"`
+		Status    string     `json:"status"`
+		Published *time.Time `json:"published_date"`
+		Modified  *time.Time `json:"modified_date"`
 	}
 	if err := json.Unmarshal(data, &records); err != nil {
 		return fmt.Errorf("unable to parse `grype db search vuln` output: %w", err)
 	}
 	for _, r := range records {
+		when := r.Modified
+		if when == nil {
+			when = r.Published
+		}
+		if when != nil && r.Provider != "" {
+			changed.Note(r.ID, r.Provider, *when)
+		}
 		status := r.Status
 		if status == "" {
 			status = "active" // providers that don't track status

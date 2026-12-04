@@ -78,6 +78,11 @@ type Vulnerabilities struct {
 	// Namespaces keeps only matches from these grype namespaces; empty keeps every one. Labels are
 	// not filtered by namespace.
 	Namespaces []string `yaml:"namespaces" json:"namespaces,omitempty"`
+	// DropRecordsChangedBetweenDBs leaves out a match only one setup reports when the provider's
+	// record of its vulnerability changed after the earlier of the two DBs captured that provider,
+	// with the labels only that match pairs: the DBs then hold different versions of the record,
+	// so the match tells nothing about either setup.
+	DropRecordsChangedBetweenDBs bool `yaml:"dropRecordsChangedBetweenDBs" json:"dropRecordsChangedBetweenDBs,omitempty"`
 }
 
 // Catalog is how a missing image SBOM is built: syft pinned, its config, platform and env.
@@ -244,7 +249,7 @@ var (
 	subjectKeys = []string{"ref", keyName, "platform", "packages"}
 	packageKeys = []string{"keepTypes"}
 	checkKeys   = []string{keyName, "params"}
-	vulnKeys    = []string{"maxYear", "namespaces"}
+	vulnKeys    = []string{"maxYear", "namespaces", "dropRecordsChangedBetweenDBs"}
 )
 
 type rawGate struct {

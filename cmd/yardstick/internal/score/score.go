@@ -136,9 +136,14 @@ func Pair(run string, g *gatefile.Gate, rec *runrecord.Record, set *claims.Set) 
 		}
 	}
 
+	changed := recordChanges(lookups)
+	if g.Vulnerabilities != nil && g.Vulnerabilities.DropRecordsChangedBetweenDBs && len(lookups) > 0 && changed == nil {
+		warnings = append(warnings, "vulnerabilities.dropRecordsChangedBetweenDBs is set, and the DB lookups hold no record dates, so no match was left out")
+	}
+
 	for i, s := range rec.Subjects {
 		r := pairing.Pair(aliases, pairing.Subject{Name: s.Name, Packages: s.Packages, Filtered: len(s.KeepTypes) > 0, Labels: reads[i].labels.Labels, Scans: reads[i].scans,
-			Vulnerabilities: g.Vulnerabilities})
+			Vulnerabilities: g.Vulnerabilities, Changed: changed})
 		warnings = append(warnings, r.Warnings...)
 		warnings = append(warnings, r.Skipped...)
 		for _, b := range r.Labels {
@@ -151,6 +156,21 @@ func Pair(run string, g *gatefile.Gate, rec *runrecord.Record, set *claims.Set) 
 	}
 	p.Warnings = warnings
 	return p, nil
+}
+
+// recordChanges is when each provider's record of a one-sided row's vulnerability last changed,
+// the later of the setups' DBs' dates; nil when no lookups file holds any.
+func recordChanges(lookups map[string]*lookup.File) pairing.RecordChanges {
+	var out pairing.RecordChanges
+	for _, f := range lookups {
+		if f.Changed != nil {
+			if out == nil {
+				out = pairing.RecordChanges{}
+			}
+			out.Merge(f.Changed)
+		}
+	}
+	return out
 }
 
 // Verdict evaluates the checks and builds the gate's verdict, narrowed to a focus, which may be nil.

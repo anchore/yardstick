@@ -120,6 +120,10 @@ type Subject struct {
 	// Vulnerabilities is the gate's filter, nil for none: the matches and labels it drops are left
 	// out, and a match keeps its rows' indexes into the scans.
 	Vulnerabilities *gatefile.Vulnerabilities
+	// Changed is when each provider's record of a one-sided row's vulnerability last changed, the
+	// later of the two DBs' dates, for the filter's dropRecordsChangedBetweenDBs; nil when the DBs
+	// were not searched.
+	Changed RecordChanges
 }
 
 // Result is a subject's matches across both setups and the labels that apply to it.
@@ -153,6 +157,8 @@ func Pair(a *Aliases, s Subject) *Result {
 	for _, m := range r.Matches {
 		r.pair(m)
 	}
+	// after pairing: what a dropped match leaves out with it is the labels only it pairs
+	r.dropChanged(s)
 	r.log(s.Name)
 	return r
 }
