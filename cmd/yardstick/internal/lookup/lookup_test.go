@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/anchore/yardstick/cmd/yardstick/internal/gatefile"
 	"github.com/anchore/yardstick/cmd/yardstick/internal/pairing"
@@ -56,14 +57,15 @@ func TestParseAffected(t *testing.T) {
 
 func TestParseStatuses(t *testing.T) {
 	data := []byte(`[
-		{"id":"GHSA-3mq5-fq9h-gj7j","provider":"github","status":"rejected"},
-		{"id":"CVE-1","provider":"debian","status":"active"},
-		{"id":"CVE-1","provider":"nvd","status":"rejected"},
+		{"id":"GHSA-3mq5-fq9h-gj7j","provider":"github","status":"rejected","published_date":"2026-10-20T19:35:05Z","modified_date":"2026-12-03T17:53:23Z"},
+		{"id":"CVE-1","provider":"debian","status":"active","published_date":null,"modified_date":null},
+		{"id":"CVE-1","provider":"nvd","status":"rejected","published_date":"2026-12-03T18:17:27.08Z","modified_date":null},
 		{"id":"CVE-1","provider":"ubuntu","status":""},
 		{"id":"CVE-2","provider":"alpine","status":""}
 	]`)
 	got := map[string]string{"GHSA-3mq5-fq9h-gj7j": NotInDB, "CVE-1": NotInDB, "CVE-2": NotInDB, "CVE-3": NotInDB}
-	if err := parseStatuses(data, got); err != nil {
+	changed := pairing.RecordChanges{}
+	if err := parseStatuses(data, got, changed); err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]string{
@@ -74,6 +76,14 @@ func TestParseStatuses(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("want %v, got %v", want, got)
+	}
+	// a record's modified date, else its published date; a provider that dates nothing is left out
+	wantChanged := pairing.RecordChanges{
+		"GHSA-3mq5-fq9h-gj7j": {"github": time.Date(2026, 12, 3, 17, 53, 23, 0, time.UTC)},
+		"CVE-1":               {"nvd": time.Date(2026, 12, 3, 18, 17, 27, 80000000, time.UTC)},
+	}
+	if !reflect.DeepEqual(changed, wantChanged) {
+		t.Errorf("want record changes %v, got %v", wantChanged, changed)
 	}
 }
 
