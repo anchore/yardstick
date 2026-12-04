@@ -515,6 +515,36 @@ func TestVulnerabilitiesFilter(t *testing.T) {
 			t.Errorf("expected the 2021 label and the one with no year, got %s", got)
 		}
 	})
+	// A DB built before a GHSA was linked to its CVE reports the GHSA with no related CVE. The
+	// match's year still comes from the alias group, which the other setup's DB linked, so both
+	// setups drop it, and the setup with the older DB does not keep it as a one-sided match.
+	t.Run("maxYear dates a match from its alias group in either setup", func(t *testing.T) {
+		unlinked := func() *models.Document {
+			doc := java()
+			for i := range doc.Matches {
+				if doc.Matches[i].Vulnerability.ID == "GHSA-3pxv-7cmr-fjr4" { // CVE-2026-34480
+					doc.Matches[i].RelatedVulnerabilities = nil
+				}
+			}
+			return doc
+		}
+		pairBoth := func(candidate, reference *models.Document) *Result {
+			a := NewAliases(isAdvisory)
+			a.AddScan(candidate)
+			a.AddScan(reference)
+			return Pair(a, Subject{Name: "s", Packages: packagesOf(t, sbomPath(t, "java")),
+				Scans:           map[string]*models.Document{gatefile.Candidate: candidate, gatefile.Reference: reference},
+				Vulnerabilities: &gatefile.Vulnerabilities{MaxYear: 2024}})
+		}
+		for name, r := range map[string]*Result{
+			"reference unlinked": pairBoth(java(), unlinked()),
+			"candidate unlinked": pairBoth(unlinked(), java()),
+		} {
+			if slices.Contains(vulns(r), "GHSA-3pxv-7cmr-fjr4") {
+				t.Errorf("%s: expected GHSA-3pxv-7cmr-fjr4 dropped from both setups by its CVE's year, got matches %s", name, strings.Join(vulns(r), ","))
+			}
+		}
+	})
 	t.Run("namespaces drop matches, not labels, and keep row indexes", func(t *testing.T) {
 		candidate := java()
 		candidate.Matches[0].Vulnerability.Namespace = "nvd:cpe"
