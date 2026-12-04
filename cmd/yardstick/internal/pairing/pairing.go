@@ -221,13 +221,13 @@ func (r *Result) present(f purl.Fields) bool {
 // matches merges both setups' grype matches into matches by identity.
 func (r *Result) matches(s Subject) {
 	byID := map[Identity]*Match{}
+	r.noteScanYears(s)
 	for _, setup := range []string{gatefile.Candidate, gatefile.Reference} {
 		doc := s.Scans[setup]
 		if doc == nil {
 			continue
 		}
 		for i, gm := range doc.Matches {
-			r.noteYears(gm)
 			if !r.keeps(gm) {
 				r.dropped++
 				continue
