@@ -92,7 +92,7 @@ Each entry is `name` and optional `params`. A check is listed once. Params are n
 
 | key | what it is |
 |---|---|
-| `maxYear` | drops matches and labels on a vulnerability from a later year, read from a CVE, ALAS or ELSA id, else from the CVE grype relates the match to. An id with no year is kept |
+| `maxYear` | drops matches and labels on a vulnerability from a later year, read from a CVE, ALAS or ELSA id, else from the CVE grype relates the match to, in either setup's scan. So when one setup's DB relates an advisory to a CVE and the other's does not yet, both setups' matches take the CVE's year. An id with no year is kept |
 | `namespaces` | keeps only matches from these grype namespaces, such as `nvd:cpe`. Labels are not filtered by namespace |
 
 It applies when scoring, so `yardstick score` re-applies a changed filter to the same scans.

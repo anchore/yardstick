@@ -7,10 +7,13 @@ import (
 
 	"github.com/anchore/grype/grype/presenter/models"
 	"github.com/anchore/yardstick/cmd/yardstick/internal/claims"
+	"github.com/anchore/yardstick/cmd/yardstick/internal/gatefile"
 )
 
 // keeps says whether the gate's vulnerabilities filter keeps a reported match: its namespace is
-// listed, and its year is no later than the max year or unknown.
+// listed, and its year is no later than the max year or unknown. A match with no year of its own
+// takes its alias group's, as a label does, so one setup's DB not yet relating an advisory to its
+// CVE does not keep a match the other setup's DB dates past the max year.
 func (r *Result) keeps(gm models.Match) bool {
 	f := r.filter
 	if f == nil {
@@ -19,7 +22,16 @@ func (r *Result) keeps(gm models.Match) bool {
 	if len(f.Namespaces) > 0 && !slices.Contains(f.Namespaces, gm.Vulnerability.Namespace) {
 		return false
 	}
-	return f.MaxYear == 0 || matchYear(gm) <= f.MaxYear
+	if f.MaxYear == 0 {
+		return true
+	}
+	y := matchYear(gm)
+	if y == 0 {
+		if g := r.aliases.Group(gm.Vulnerability.ID); g != "" {
+			y = r.years[g]
+		}
+	}
+	return y <= f.MaxYear
 }
 
 // keepsLabel says whether the filter keeps a label: the year of its id or of any of its aliases,
@@ -44,8 +56,21 @@ func (r *Result) keepsID(id string) bool {
 	return y <= r.filter.MaxYear
 }
 
-// noteYears records the year of each alias group a reported match names a CVE in, for labels
-// whose own id has no year.
+// noteScanYears records the year of every alias group either setup's scan names a CVE in, before
+// any row is filtered: the filter dates a row with no year of its own from its alias group, and
+// either setup's DB may be the one that relates it to a CVE.
+func (r *Result) noteScanYears(s Subject) {
+	for _, setup := range []string{gatefile.Candidate, gatefile.Reference} {
+		if doc := s.Scans[setup]; doc != nil {
+			for _, gm := range doc.Matches {
+				r.noteYears(gm)
+			}
+		}
+	}
+}
+
+// noteYears records the year of each alias group a reported match names a CVE in, for matches
+// and labels whose own id has no year.
 func (r *Result) noteYears(gm models.Match) {
 	if r.filter == nil || r.filter.MaxYear == 0 {
 		return
