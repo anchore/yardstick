@@ -112,6 +112,13 @@ func TestLoadVulnerabilities(t *testing.T) {
 	if g, err := load(t, validGate); err != nil || g.Vulnerabilities != nil {
 		t.Errorf("expected no filter by default, got %+v (%v)", g, err)
 	}
+	g, err = load(t, validGate+"vulnerabilities:\n  dropRecordsChangedBetweenDBs: true\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := g.Vulnerabilities; v == nil || !v.DropRecordsChangedBetweenDBs || v.MaxYear != 0 {
+		t.Errorf("expected only dropRecordsChangedBetweenDBs set, got %+v", v)
+	}
 }
 
 // each case changes one thing in a valid gate file and expects loading to fail with a message

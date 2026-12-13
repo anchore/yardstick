@@ -94,6 +94,7 @@ Each entry is `name` and optional `params`. A check is listed once. Params are n
 |---|---|
 | `maxYear` | drops matches and labels on a vulnerability from a later year, read from a CVE, ALAS or ELSA id, else from the CVE grype relates the match to. An id with no year is kept |
 | `namespaces` | keeps only matches from these grype namespaces, such as `nvd:cpe`. Labels are not filtered by namespace |
+| `dropRecordsChangedBetweenDBs` | `true` leaves out a match only one setup reports when the provider's record of its vulnerability was modified (else published) after the earlier of the two DBs captured that provider, and the labels only that match pairs. The two DBs then hold different versions of the record, such as a new advisory or a new CVE alias only the later DB has, so the match says nothing about either setup. The dates come from the DB lookups made after scanning; a provider that dates no records, such as a distro's, is never left out. Off by default |
 
 It applies when scoring, so `yardstick score` re-applies a changed filter to the same scans.
 

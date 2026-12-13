@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/anchore/grype/grype/presenter/models"
 	"github.com/anchore/yardstick/cmd/yardstick/internal/claims"
@@ -530,4 +531,93 @@ func TestVulnerabilitiesFilter(t *testing.T) {
 			t.Errorf("expected no matches outside the namespace, got %d", len(r.Matches))
 		}
 	})
+}
+
+// a match only one setup reports is left out, with the labels only it pairs, when its record
+// changed after the earlier DB captured the provider, whichever setup reports it
+func TestDropRecordsChangedBetweenDBs(t *testing.T) {
+	java := func() *models.Document { return scan(t, fixture.Grype("v0.120.1", "java")) }
+	without := func(doc *models.Document, id string) *models.Document {
+		doc.Matches = slices.DeleteFunc(doc.Matches, func(gm models.Match) bool { return gm.Vulnerability.ID == id })
+		return doc
+	}
+	captured := func(doc *models.Document, providers map[string]string) *models.Document {
+		ps := map[string]any{}
+		for name, when := range providers {
+			ps[name] = map[string]any{"captured": when}
+		}
+		doc.Descriptor.DB = map[string]any{"providers": ps}
+		return doc
+	}
+	at := func(s string) time.Time {
+		v, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	// the candidate DB alone has GHSA-3pxv-7cmr-fjr4, the reference DB alone GHSA-p6xc-xr62-6r2g
+	pair := func(f *gatefile.Vulnerabilities, changed RecordChanges, candidateProviders map[string]string) *Result {
+		candidate := captured(without(java(), "GHSA-p6xc-xr62-6r2g"), candidateProviders)
+		reference := captured(without(java(), "GHSA-3pxv-7cmr-fjr4"), map[string]string{"github": "2026-12-03T00:29:27Z"})
+		ls := []claims.Label{label(log4j, "GHSA-3pxv-7cmr-fjr4", claimsv1.TP), label(log4j, "GHSA-p6xc-xr62-6r2g", claimsv1.FP), label(log4j, "GHSA-jfh8-c2jp-5v3q", claimsv1.TP)}
+		a := NewAliases(isAdvisory)
+		a.AddScan(candidate)
+		a.AddScan(reference)
+		a.AddLabels(ls)
+		return Pair(a, Subject{Name: "s", Packages: packagesOf(t, sbomPath(t, "java")), Labels: ls,
+			Scans: map[string]*models.Document{gatefile.Candidate: candidate, gatefile.Reference: reference}, Vulnerabilities: f, Changed: changed})
+	}
+	has := func(r *Result, id string) (match, label bool) {
+		match = slices.ContainsFunc(r.Matches, func(m *Match) bool { return m.Vulnerability == id })
+		label = slices.ContainsFunc(r.Labels, func(b *Bound) bool { return b.Vulnerability == id })
+		return match, label
+	}
+	on := &gatefile.Vulnerabilities{DropRecordsChangedBetweenDBs: true}
+	later := map[string]string{"github": "2026-12-04T10:04:29Z"}
+	changed := func(when string) RecordChanges {
+		c := RecordChanges{}
+		for _, id := range []string{"GHSA-3pxv-7cmr-fjr4", "GHSA-p6xc-xr62-6r2g", "GHSA-jfh8-c2jp-5v3q"} {
+			c.Note(id, "github", at(when))
+		}
+		return c
+	}
+
+	t.Run("a record changed after the earlier capture is left out from either setup", func(t *testing.T) {
+		r := pair(on, changed("2026-12-03T17:53:23Z"), later)
+		for _, id := range []string{"GHSA-3pxv-7cmr-fjr4", "GHSA-p6xc-xr62-6r2g"} {
+			if m, l := has(r, id); m || l {
+				t.Errorf("expected %s's match and label left out, got match %v, label %v", id, m, l)
+			}
+		}
+		if m, l := has(r, "GHSA-jfh8-c2jp-5v3q"); !m || !l {
+			t.Errorf("expected a match both setups report kept, whatever its record's date")
+		}
+		if len(r.Skipped) != 1 || !strings.Contains(r.Skipped[0], "GHSA-3pxv-7cmr-fjr4") || !strings.Contains(r.Skipped[0], "GHSA-p6xc-xr62-6r2g") {
+			t.Errorf("expected one note naming both matches, got %q", r.Skipped)
+		}
+	})
+	for _, c := range []struct {
+		name               string
+		f                  *gatefile.Vulnerabilities
+		changed            RecordChanges
+		candidateProviders map[string]string
+	}{
+		{"a record changed before the earlier capture is kept", on, changed("2026-12-02T08:00:00Z"), later},
+		{"the setting off keeps every match", &gatefile.Vulnerabilities{}, changed("2026-12-03T17:53:23Z"), later},
+		{"no record dates keep every match", on, nil, later},
+		{"a provider one DB did not capture is kept", on, changed("2026-12-03T17:53:23Z"), map[string]string{"nvd": "2026-12-04T10:04:29Z"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := pair(c.f, c.changed, c.candidateProviders)
+			for _, id := range []string{"GHSA-3pxv-7cmr-fjr4", "GHSA-p6xc-xr62-6r2g"} {
+				if m, l := has(r, id); !m || !l {
+					t.Errorf("expected %s's match and label kept, got match %v, label %v", id, m, l)
+				}
+			}
+			if len(r.Skipped) != 0 {
+				t.Errorf("expected nothing left out, got %q", r.Skipped)
+			}
+		})
+	}
 }
